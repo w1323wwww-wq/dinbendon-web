@@ -1,7 +1,7 @@
 // Run: node test.mjs
 import assert from 'node:assert/strict';
 import { weekRange, summarize, formatSettlement, chunk } from './worker/settle.js';
-import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, shopOrderText, shopOrderLines } from './lib.js';
+import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, orderDate, shopOrderText, shopOrderLines } from './lib.js';
 
 // Shape recorded from dinbendon /order/{id}/get-add-item
 const data = {
@@ -39,7 +39,7 @@ const lines = myLines([
 assert.equal(lines.length, 1);
 assert.deepEqual([lines[0].ids, lines[0].paidIds], [[1], [2]]);
 const byName = myLines([{ id: 3, buyerName: 'Bob', productFullName: '薯條', comment: null, price: 35, paid: false, buyer: false }], 'Bob');
-assert.deepEqual([byName.length, byName[0].ids, byName[0].otherIds], [1, [], [3]]);
+assert.deepEqual([byName.length, byName[0].ids], [1, [3]]); // other browser, same name: cancelable
 
 const w = nextWeekDays(new Date('2026-11-23T02:00:00Z')); // Mon 10:00 Taipei
 assert.equal(w[0].date, '2026-11-30');
@@ -48,6 +48,13 @@ assert.equal(nextWeekDays(new Date('2026-11-29T15:30:00Z'))[0].date, '2026-11-30
 
 assert.equal(toExpireDate('2026-12-01', '08:00'), '20261201 0800');
 assert.equal(fmtTime(1795478400000), '11/24（二）08:00');
+
+// orderDate: reopened 週二 order (no deadline) created Sat 11/28 → Tue 12/1
+const tue = Date.parse('2026-12-01T00:00:00+08:00');
+assert.equal(orderDate({ originator: '週二早餐', createDate: Date.parse('2026-11-28T10:00:00+08:00'), lastExpireDate: null }), tue);
+assert.equal(orderDate({ originator: '週二早餐', createDate: 0, lastExpireDate: tue + 8 * 3600e3 }), tue + 8 * 3600e3); // weekday matches: keep
+assert.equal(orderDate({ originator: '週五早餐', createDate: Date.parse('2026-11-28T10:00:00+08:00'), lastExpireDate: tue }), Date.parse('2026-12-04T00:00:00+08:00'));
+assert.equal(orderDate({ originator: '午餐', createDate: 5, lastExpireDate: null }), 5);
 
 // Settlement: Fri 2026-11-27 12:00 Taipei → week Mon 11/23 00:00 .. Mon 11/30 00:00 Taipei
 const wr = weekRange(Date.parse('2026-11-27T04:00:00Z'));

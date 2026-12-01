@@ -2,7 +2,7 @@
 // reload always picks up a new deploy (GitHub Pages caches files for 10 minutes).
 const v = new URL(import.meta.url).search;
 const { WORKER_URL } = await import(`./config.js${v}`);
-const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
+const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, orderDate, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
 
 let $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -175,23 +175,24 @@ async function renderOrders() {
     api('GET', '/order/manage-orders?first=0&size=20&sort=ID&asc=false').catch(() => null),
   ]);
   // /order/progress also returns closed orders kept on the home page "for reference".
-  const orders = progress.filter(o => o.inProgress);
+  const orders = progress.filter(o => o.inProgress).sort((a, b) => orderDate(a) - orderDate(b));
   const closed = (all?.items || []).filter(o => !o.inProgress && (o.lastExpireDate ?? o.createDate) > Date.now() - 14 * 86400e3).slice(0, 8);
   const me = week?.find(p => p.name === store.get('dbd.name'));
   $app.innerHTML = (week ? `<div class="card hero-total"><div class="muted">${esc(store.get('dbd.name'))} 的本週合計</div>
       <div class="amount">${money(me?.total || 0)}</div>
       ${me?.parts.length > 1 ? `<div class="parts">${me.parts.map(money).join(' + ')}</div>` : ''}</div>` : '') +
-    `<h2>進行中的訂單</h2>` + (orders.length ? orders.map(o => `
-    <a class="card order" href="#/order/${encodeURIComponent(o.orderHashId)}">
-      ${dateBadge(o.expireDate)}
-      <div class="grow"><div class="title">${esc(o.originator)}</div>
+    `<h2>進行中的訂單</h2>` + (orders.length ? orders.map((o, i) => `
+    <a class="card order${i ? '' : ' featured'}" href="#/order/${encodeURIComponent(o.orderHashId)}">
+      ${dateBadge(orderDate(o))}
+      <div class="grow">${i ? '' : '<div class="kicker">下一餐 · 點餐中</div>'}<div class="title">${esc(o.originator)}</div>
         <div class="muted">${o.expireDate ? `${esc(fmtTime(o.expireDate))} 截止` : '不自動截止'}${o.passwordLocked ? ' · 🔒' : ''}</div>
         ${o.announcement ? `<div class="muted">📢 ${esc(o.announcement)}</div>` : ''}</div>
       <span class="pill">${o.size} 份 · ${money(o.total)}</span>
+      ${i ? '' : '<span class="go">去點餐 →</span>'}
     </a>`).join('') : `<p class="muted">目前沒有可以訂的單。</p>`) +
     (closed.length ? `<h2>最近截止</h2>` + closed.map(o => `
     <a class="card order closed" href="#/order/${encodeURIComponent(o.orderHashId)}">
-      ${dateBadge(o.lastExpireDate ?? o.createDate)}
+      ${dateBadge(orderDate(o))}
       <div class="grow"><div class="title">${esc(o.originator)}</div><div class="muted">已截止</div></div>
       <span class="pill dim">查看</span>
     </a>`).join('') : '') +
@@ -220,7 +221,7 @@ async function renderOrder(orderId) {
     if (!lines.length) return `<p class="muted">你還沒訂。</p>`;
     let total = 0;
     const html = lines.map(l => {
-      const qty = l.ids.length + l.paidIds.length + l.otherIds.length;
+      const qty = l.ids.length + l.paidIds.length;
       total += qty * l.price;
       return `<div class="prod" data-line="${esc(l.key)}">
         <div class="name">${esc(l.name)}${l.note ? ` <span class="muted">· ${esc(l.note)}</span>` : ''}
@@ -376,7 +377,7 @@ async function renderOrder(orderId) {
       if (!line?.ids.length) return reloadMine();
       const ids = one ? line.ids.slice(-1) : line.ids;
       if (!await ask(`取消「${esc(line.name)}${line.note ? '・' + esc(line.note) : ''}」${ids.length} 份？`, '確定取消')) return;
-      await api('POST', `/order/${orderId}/cancel-item`, { orderItemIds: ids });
+      await api('POST', '/_cancel', { orderHashId: orderId, orderItemIds: ids, name: store.get('dbd.name') || '' });
       toast('已取消');
     } catch (err) { if (err instanceof NeedSetup) return renderSetup(); toast(err.message); }
     reloadMine().catch(() => {});

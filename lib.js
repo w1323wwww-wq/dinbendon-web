@@ -52,14 +52,14 @@ export function buildAddItemBody(data, rows, cart, playedName) {
 }
 
 // expand-for-buyer items → my lines: items this browser placed (`buyer`) or under my name,
-// merged by name + note + price. Only this browser's unpaid items are cancelable (`ids`).
+// merged by name + note + price. Unpaid items are cancelable (`ids`, via the Worker's /_cancel).
 export function myLines(items, myName = '') {
   const lines = new Map();
   for (const it of items.filter(i => i.buyer || (myName && i.buyerName === myName))) {
     const k = `${it.buyerName}|${it.productFullName}|${it.comment || ''}|${it.price}`;
-    if (!lines.has(k)) lines.set(k, { key: k, buyerName: it.buyerName, name: it.productFullName, note: it.comment || '', price: it.calculatedPrice ?? it.price, ids: [], paidIds: [], otherIds: [] });
+    if (!lines.has(k)) lines.set(k, { key: k, buyerName: it.buyerName, name: it.productFullName, note: it.comment || '', price: it.calculatedPrice ?? it.price, ids: [], paidIds: [] });
     const l = lines.get(k);
-    (it.paid ? l.paidIds : it.buyer ? l.ids : l.otherIds).push(it.id);
+    (it.paid ? l.paidIds : l.ids).push(it.id);
   }
   return [...lines.values()];
 }
@@ -79,6 +79,15 @@ export function nextWeekDays(now = new Date()) {
 
 // "2026-12-01" + "08:00" → "20261201 0800" (format the dinbendon create form accepts)
 export const toExpireDate = (date, time) => `${date.replace(/-/g, '')} ${time.replace(':', '')}`;
+
+// The day an order is for. Reopening with no deadline (or closing) rewrites lastExpireDate, so for
+// "週X…" orders made by 批次開團 (always next week from creation) fall back to that weekday.
+export function orderDate(o) {
+  const wd = o.originator?.match(/^週([一二三四五六日])/)?.[1];
+  const d = o.lastExpireDate ?? o.expireDate;
+  if (!wd || (d != null && WEEKDAY[new Date(d + 8 * 3600e3).getUTCDay()] === wd)) return d ?? o.createDate;
+  return Date.parse(`${nextWeekDays(new Date(o.createDate)).find(x => x.weekday === wd).date}T00:00:00+08:00`);
+}
 
 export function fmtTime(t) {
   if (t == null) return '不自動截止';

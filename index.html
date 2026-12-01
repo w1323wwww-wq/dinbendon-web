@@ -63,10 +63,9 @@ a.card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .pill.dim { background: var(--bg-2); color: var(--muted); }
 
 /* weekly total hero */
-.hero-total { margin-top: 16px; padding: 18px 20px; border: none; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 30%, transparent); }
-.hero-total .muted { color: rgba(255,255,255,.85); }
-.hero-total .amount { font-size: 26px; font-weight: 900; letter-spacing: .01em; }
-.hero-total .parts { font-size: 14px; opacity: .9; }
+.hero-total { margin-top: 16px; padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.hero-total .amount { font-size: 22px; font-weight: 900; letter-spacing: .01em; color: var(--accent); margin-left: auto; }
+.hero-total .parts { flex: 1 1 100%; text-align: right; font-size: 13px; color: var(--muted); }
 
 /* order cards */
 .order { display: flex !important; gap: 14px; align-items: center; }
@@ -74,6 +73,17 @@ a.card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .order .date b { font-size: 20px; font-weight: 900; display: block; }
 .order .date span { font-size: 11px; font-weight: 500; }
 .order.closed .date { background: var(--bg-2); color: var(--muted); }
+.order .go { display: none; }
+/* First open order = the main visual of the home page */
+.order.featured { flex-wrap: wrap; padding: 20px; border: none; color: #fff; background: radial-gradient(circle at 100% 0, rgba(255,255,255,.22), transparent 55%), linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 35%, transparent); }
+.order.featured .date { width: 64px; height: 64px; border-radius: 18px; background: rgba(255,255,255,.95); color: #e2531f; }
+.order.featured .date b { font-size: 26px; }
+.order.featured .title { font-size: 22px; font-weight: 900; }
+.order.featured .muted, .order.featured .kicker { color: rgba(255,255,255,.88); }
+.order.featured .kicker { font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.order.featured .pill { background: rgba(255,255,255,.22); color: #fff; }
+.order.featured .go { display: block; flex: 1 1 100%; text-align: center; padding: 10px; border-radius: 12px; background: #fff; color: #e2531f; font-weight: 900; }
+a.card.order.featured:hover { transform: translateY(-2px); }
 .order .title { font-weight: 700; font-size: 16px; }
 
 /* menu */

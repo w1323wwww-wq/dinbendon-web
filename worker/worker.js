@@ -2,6 +2,7 @@
 // Holds the group account's JWT in KV (seeded by the admin; never a password), injects it upstream,
 // and saves refreshed tokens dinbendon returns in `x-dbd-new-token`.
 import { weekRange, summarize, formatSettlement, chunk } from './settle.js';
+import { orderDate } from '../lib.js';
 
 const UPSTREAM = 'https://www.dinbendon.net/mvc/api';
 const SETTLE_CRON = '0 2 * * 5'; // Friday 10:00 Taipei
@@ -50,17 +51,17 @@ async function upstreamData(env, path) {
   return j.data;
 }
 
-// All orders whose expiry falls in this Taipei week, with their items.
+// All orders for a day in this Taipei week (see orderDate: reopened orders lose their deadline), with their items.
 async function buildSettlement(env, now = Date.now()) {
   const range = weekRange(now);
   const picked = [];
   for (let first = 0; first < 500; first += 50) {
     const { items } = await upstreamData(env, `/order/manage-orders?first=${first}&size=50&sort=ID&asc=false`);
-    for (const o of items) if (o.lastExpireDate >= range.start && o.lastExpireDate < range.end) picked.push(o);
+    for (const o of items) { const d = orderDate(o); if (d >= range.start && d < range.end) picked.push({ ...o, day: d }); }
     // Sorted newest first; anything created 2+ weeks before the week can't expire in it.
     if (items.length < 50 || items.at(-1).createDate < range.start - 14 * 86400e3) break;
   }
-  picked.sort((a, b) => a.lastExpireDate - b.lastExpireDate);
+  picked.sort((a, b) => a.day - b.day);
   const orders = await Promise.all(picked.map(o => upstreamData(env, `/order/${o.orderHashId}/expand-for-buyer`)));
   const people = summarize(orders);
   return { people, text: formatSettlement(people) };
@@ -75,11 +76,9 @@ async function upstreamPost(env, path, body, { headers, ownerKey } = {}) {
   return j && typeof j === 'object' && 'data' in j ? j.data : text.trim();
 }
 
-// Reopen a closed order the same way the dinbendon manage page does: get a manage token,
-// set the new deadline first (else it would close again immediately), then flip in-progress.
-// Open/close an order the way the dinbendon manage page does. Reopen sets the new deadline first
-// (else it would close again immediately). dinbendon rejects unlock-manage (400) without an owner key.
-async function setOrderOpen(env, orderHashId, open, expireDate, ownerKey) {
+// Manager token for one order, the way the dinbendon manage page gets it.
+// dinbendon rejects unlock-manage (400) without an owner key.
+async function manageToken(env, orderHashId, ownerKey) {
   let token = await upstreamPost(env, '/order/unlock-manage', { orderHashId, password: '' }, { ownerKey });
   let r = await upstreamPost(env, '/order/manage-payment/unlock', { token, orderHashId }, { ownerKey });
   if (r?.status === 'RELOAD_WITH_NEW_TOKEN') {
@@ -87,9 +86,30 @@ async function setOrderOpen(env, orderHashId, open, expireDate, ownerKey) {
     r = await upstreamPost(env, '/order/manage-payment/unlock', { token, orderHashId }, { ownerKey });
   }
   if (r?.status !== 'OK') throw new Error(`無法管理這張單（${r?.status ?? '未知'}）`);
-  const opts = { ownerKey, headers: { 'X-DBD-Manage-Payment': token } };
+  return { detail: r.detail, opts: { ownerKey, headers: { 'X-DBD-Manage-Payment': token } } };
+}
+
+// Open/close an order. Reopen sets the new deadline first (else it would close again immediately).
+async function setOrderOpen(env, orderHashId, open, expireDate, ownerKey) {
+  const { detail, opts } = await manageToken(env, orderHashId, ownerKey);
   if (open) await upstreamPost(env, '/order/manage-payment/update-expire-date', { expireDate }, opts);
-  if (Boolean(r.detail?.inProgress) !== open) await upstreamPost(env, '/order/manage-payment/toggle-in-progress', null, opts);
+  if (Boolean(detail?.inProgress) !== open) await upstreamPost(env, '/order/manage-payment/toggle-in-progress', null, opts);
+}
+
+// dinbendon's own cancel-item only accepts the browser that placed the item, so items ordered from
+// another phone/browser/incognito can't be cancelled. Delete as the manager instead, but only unpaid
+// items of an open order that are this browser's or under the caller's name.
+// shortcut: names are free text, so anyone with the access code can cancel by typing another's name
+// (same trust level as the group account itself).
+async function cancelMine(env, orderHashId, ids, name, ownerKey) {
+  const res = await upstream(env, 'GET', `/order/${orderHashId}/expand-for-buyer`, { ownerKey });
+  const order = (await res.json().catch(() => ({}))).data;
+  if (!order) throw new Error(`dinbendon ${res.status}`);
+  if (!order.inProgress) throw new Error('這張單已截止');
+  const mine = new Set(order.items.filter(i => !i.paid && (i.buyer || (name && i.buyerName === name))).map(i => i.id));
+  if (!ids.every(id => mine.has(id))) throw new Error('只能取消自己未付款的品項，請重新整理');
+  const { opts } = await manageToken(env, orderHashId, ownerKey);
+  await upstreamPost(env, '/order/manage-payment/delete-items', { orderItemIds: ids }, opts);
 }
 
 async function sendDiscord(env, text) {
@@ -155,6 +175,16 @@ export default {
       const ownerKey = request.headers.get('X-Owner-Key') || '';
       if (!UUID.test(ownerKey)) return json({ error: '缺少瀏覽器識別碼，請重新整理' }, 400);
       try { await setOrderOpen(env, orderHashId, open !== false, expireDate ?? null, ownerKey); return json({ data: { ok: true } }); }
+      catch (e) { return json({ error: e.message }, 502); }
+    }
+
+    // Anyone with the access code: cancel own unpaid items, whichever browser placed them.
+    if (path === '/_cancel' && request.method === 'POST') {
+      const { orderHashId, orderItemIds, name } = await request.json().catch(() => ({}));
+      const ownerKey = request.headers.get('X-Owner-Key') || '';
+      if (!new RegExp(`^${ID}$`).test(orderHashId || '') || !Array.isArray(orderItemIds) || !orderItemIds.length
+        || !orderItemIds.every(Number.isInteger) || !UUID.test(ownerKey)) return json({ error: '參數錯誤' }, 400);
+      try { await cancelMine(env, orderHashId, orderItemIds, typeof name === 'string' ? name.trim() : '', ownerKey); return json({ data: { ok: true } }); }
       catch (e) { return json({ error: e.message }, 502); }
     }
 
