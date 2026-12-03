@@ -2,7 +2,7 @@
 // reload always picks up a new deploy (GitHub Pages caches files for 10 minutes).
 const v = new URL(import.meta.url).search;
 const { WORKER_URL } = await import(`./config.js${v}`);
-const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, orderDate, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
+const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, orderDate, splitCategory, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
 
 let $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -255,11 +255,25 @@ async function renderOrder(orderId) {
     return groups.filter(g => !cat || g.category === cat).map(g => {
       const prods = g.products.filter(p => !f || p.product.toLowerCase().includes(f) || g.category.toLowerCase().includes(f));
       if (!prods.length) return '';
-      return `<div class="cat">${esc(g.category)}</div>` + prods.map(p => `
-        <div class="prod">${p.variants[0].image ? `<img class="thumb" src="${esc(abs(p.variants[0].image.thumb))}" data-full="${esc(abs(p.variants[0].image.full))}" alt="${esc(p.product)}" loading="lazy">` : ''}<div class="name">${esc(p.product)}</div><div class="variants">${p.variants.filter(v => !(v.image && v.price === 0)).map(v => {
-          const n = cart.get(v.key)?.qty;
-          return `<button data-add="${esc(v.key)}">${v.variation ? esc(v.variation) + ' ' : ''}${money(v.price)}${n ? `<span class="n">${n}</span>` : ''}</button>`;
-        }).join('')}</div></div>`).join('');
+      const { title, note } = splitCategory(g.category);
+      // Products whose only variants are $0 photos are the shop's menu pictures, not orderable items.
+      const photo = p => p.variants[0].image && p.variants.every(v => v.price === 0);
+      return `<div class="cat"><b>${esc(title)}</b><span class="cnt">${prods.length}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>
+        <div class="grid">${prods.map(p => {
+          if (photo(p)) return `<figure class="photo"><img src="${esc(abs(p.variants[0].image.full))}" data-full="${esc(abs(p.variants[0].image.full))}" alt="${esc(p.product)}" loading="lazy"><figcaption>${esc(p.product)} · 點開看大圖</figcaption></figure>`;
+          const n = p.variants.reduce((s, v) => s + (cart.get(v.key)?.qty || 0), 0);
+          const name = p.product.replace(/^\[([^\]]+)\]\s*/, (m, t) => (title.includes(t) ? '' : m)); // "[帕瑪森]德式香腸" under 帕瑪森系列
+          const img = p.variants[0].image ? `<img class="thumb" src="${esc(abs(p.variants[0].image.thumb))}" data-full="${esc(abs(p.variants[0].image.full))}" alt="${esc(p.product)}" loading="lazy">` : '';
+          const vs = p.variants.filter(v => !(v.image && v.price === 0));
+          if (vs.length === 1 && !vs[0].variation) {
+            const v = vs[0], q = cart.get(v.key)?.qty;
+            return `<button class="item${q ? ' in' : ''}" data-add="${esc(v.key)}">${img}<span class="name">${esc(name)}</span><span class="price">${money(v.price)}</span><span class="plus">${q || '+'}</span></button>`;
+          }
+          return `<div class="item multi${n ? ' in' : ''}">${img}<span class="name">${esc(name)}</span><div class="variants">${vs.map(v => {
+            const q = cart.get(v.key)?.qty;
+            return `<button data-add="${esc(v.key)}" class="${q ? 'in' : ''}">${v.variation ? esc(v.variation) + ' ' : ''}<b>${money(v.price)}</b>${q ? `<span class="n">${q}</span>` : ''}</button>`;
+          }).join('')}</div></div>`;
+        }).join('')}</div>`;
     }).join('') || `<p class="muted">找不到符合的品項。</p>`;
   }
 
@@ -278,7 +292,7 @@ async function renderOrder(orderId) {
     <div id="againbox" ${again().length ? '' : 'hidden'}><div class="row"><h2 class="grow">再買一次</h2><button id="clearagain" class="link">全部清除</button></div><div class="variants" id="again">${againHtml()}</div></div>
     <h2>菜單</h2>
     <input id="q" placeholder="搜尋品項…" style="width:100%">
-    <div class="chips" id="chips"><button data-cat="" class="on">全部</button>${groups.map(g => `<button data-cat="${esc(g.category)}">${esc(g.category.length > 12 ? g.category.slice(0, 12) + '…' : g.category)}</button>`).join('')}</div>
+    <div class="chips" id="chips"><button data-cat="" class="on">全部</button>${groups.map(g => `<button data-cat="${esc(g.category)}">${esc(splitCategory(g.category).title)}</button>`).join('')}</div>
     <div id="menu">${menuHtml()}</div>
     </div>
     <div class="cartbar" id="cartbar" hidden><div class="bar"><span class="grow" id="cartsum"></span><button class="primary" id="opencart">查看並送出</button></div></div>`;

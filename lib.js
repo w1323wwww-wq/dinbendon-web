@@ -18,6 +18,13 @@ export function flattenMenu(data) {
   return rows;
 }
 
+// Shop-written category names carry notes: "套餐系列，皆附中杯紅茶…" → title "套餐系列", note "皆附中杯紅茶…".
+export function splitCategory(name) {
+  const m = name.match(/^(.+?)\s*([，,（(])\s*(.+)$/);
+  if (!m) return { title: name, note: '' };
+  return { title: m[1], note: '（('.includes(m[2]) ? m[3].replace(/[)）]$/, '') : m[3] };
+}
+
 // Flat rows → [{category, products:[{product, variants:[row]}]}], keeping menu order.
 export function groupMenu(rows) {
   const cats = new Map();

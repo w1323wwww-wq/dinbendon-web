@@ -1,7 +1,7 @@
 // Run: node test.mjs
 import assert from 'node:assert/strict';
 import { weekRange, summarize, formatSettlement, chunk } from './worker/settle.js';
-import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, orderDate, shopOrderText, shopOrderLines } from './lib.js';
+import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, orderDate, splitCategory, shopOrderText, shopOrderLines } from './lib.js';
 
 // Shape recorded from dinbendon /order/{id}/get-add-item
 const data = {
@@ -72,6 +72,10 @@ assert.equal(formatSettlement(people), '周杰\nIan: 100\nMao: 30 + 50 = 80\nu: 
 assert.equal(formatSettlement([]), '周杰\n本週沒有訂單');
 const parts = chunk(Array.from({ length: 300 }, (_, i) => `line ${i} xxxxxxxxxx`).join('\n'));
 assert.ok(parts.length > 1 && parts.every(p => p.length <= 1900));
+
+assert.deepEqual(splitCategory('套餐系列，皆附中杯紅茶（冰 / 熱）'), { title: '套餐系列', note: '皆附中杯紅茶（冰 / 熱）' });
+assert.deepEqual(splitCategory('超值組合（任一單點品項即可加價升級套餐）'), { title: '超值組合', note: '任一單點品項即可加價升級套餐' });
+assert.deepEqual(splitCategory('冬季限定'), { title: '冬季限定', note: '' });
 
 // 再買一次
 let hist = addHistory([], rows, new Map([['2:22', { qty: 2, note: '不要醬' }]]));
