@@ -25,6 +25,37 @@ export function splitCategory(name) {
   return { title: m[1], note: '（('.includes(m[2]) ? m[3].replace(/[)）]$/, '') : m[3] };
 }
 
+// One category's products → display blocks in menu order: single-price items as card grids, items with
+// named variations (吐司/漢堡…, XL冰/L冰…) as price tables. A product joins an earlier table when they share
+// a column and the union stays ≤ `max` columns; otherwise it starts its own table.
+export function menuBlocks(products, max = 6) {
+  const blocks = [];
+  for (const p of products) {
+    const names = p.variants.map(v => v.variation);
+    if (names.length < 2 && !names[0]) {
+      if (blocks.at(-1)?.type !== 'grid') blocks.push({ type: 'grid', products: [] });
+      blocks.at(-1).products.push(p);
+      continue;
+    }
+    const t = blocks.find(b => b.type === 'table' && names.some(n => b.cols.has(n)) && new Set([...b.cols, ...names]).size <= max);
+    if (t) { t.products.push(p); names.forEach(n => t.cols.add(n)); }
+    else blocks.push({ type: 'table', products: [p], cols: new Set(names) });
+  }
+  // Column order from the product with the most variations (the first one may lack 吐司).
+  for (const b of blocks) if (b.type === 'table')
+    b.cols = [...new Set([...b.products].sort((x, y) => y.variants.length - x.variants.length).flatMap(p => p.variants.map(v => v.variation)))];
+  return blocks;
+}
+
+// Drink columns like XL冰/XL熱/L冰… → sizes ['XL','L',…] so the table shows one column per size and asks
+// 冰 or 熱 after a tap. null unless every column is "<size>冰|熱" and some size comes both ways.
+export function sizeTemp(cols) {
+  const parts = cols.map(c => c.match(/^(.+?)(冰|熱)$/));
+  if (parts.some(m => !m)) return null;
+  const sizes = [...new Set(parts.map(m => m[1]))];
+  return sizes.length < cols.length ? sizes : null;
+}
+
 // Flat rows → [{category, products:[{product, variants:[row]}]}], keeping menu order.
 export function groupMenu(rows) {
   const cats = new Map();

@@ -2,7 +2,7 @@
 // reload always picks up a new deploy (GitHub Pages caches files for 10 minutes).
 const v = new URL(import.meta.url).search;
 const { WORKER_URL } = await import(`./config.js${v}`);
-const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, orderDate, splitCategory, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
+const { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, orderDate, splitCategory, menuBlocks, sizeTemp, addHistory, matchHistory, shopOrderText, shopOrderLines } = await import(`./lib.js${v}`);
 
 let $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -209,7 +209,7 @@ async function renderOrder(orderId) {
   const byKey = new Map(rows.map(r => [r.key, r]));
   const cartKey = `dbd.cart.${orderId}`;
   const cart = new Map(store.get(cartKey) || []); // row key → {qty, note}
-  let filter = '', cat = '';
+  let filter = '';
 
   const saveCart = () => store.set(cartKey, cart.size ? [...cart] : null);
   const cartTotal = () => [...cart].reduce((s, [k, c]) => s + (byKey.get(k)?.price || 0) * c.qty, 0);
@@ -252,29 +252,50 @@ async function renderOrder(orderId) {
 
   function menuHtml() {
     const f = filter.trim().toLowerCase();
-    return groups.filter(g => !cat || g.category === cat).map(g => {
+    return groups.map((g, gi) => {
       const prods = g.products.filter(p => !f || p.product.toLowerCase().includes(f) || g.category.toLowerCase().includes(f));
       if (!prods.length) return '';
       const { title, note } = splitCategory(g.category);
-      // Products whose only variants are $0 photos are the shop's menu pictures, not orderable items.
-      const photo = p => p.variants[0].image && p.variants.every(v => v.price === 0);
-      return `<div class="cat"><b>${esc(title)}</b><span class="cnt">${prods.length}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>
-        <div class="grid">${prods.map(p => {
+      const head = `<div class="cat" id="cat-${gi}"><b>${esc(title)}</b><span class="cnt">${prods.length}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+      const short = p => p.product.replace(/^\[([^\]]+)\]\s*/, (m, t) => (title.includes(t) ? '' : m)); // "[帕瑪森]德式香腸" under 帕瑪森系列
+      return head + menuBlocks(prods).map(({ type, products, cols }) => {
+        if (type !== 'table') return gridHtml(products, short);
+        // Drinks: one column per size; the cell asks 冰/熱 on tap (data-pick) when both exist.
+        const sizes = sizeTemp(cols);
+        const heads = sizes || cols;
+        return `<table class="mx"><thead><tr><th></th>${heads.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${products.map(p => {
+        const q = p.variants.some(v => cart.get(v.key));
+        return `<tr class="${q ? 'in' : ''}"><th>${esc(short(p))}</th>${heads.map(c => {
+          const vs = p.variants.filter(v => (sizes ? v.variation.slice(0, -1) === c : v.variation === c));
+          if (!vs.length) return '<td class="na">—</td>';
+          const n = vs.reduce((s, v) => s + (cart.get(v.key)?.qty || 0), 0);
+          const price = Math.min(...vs.map(v => v.price));
+          const act = vs.length > 1 ? `data-pick="${esc(vs.map(v => v.key).join(','))}"` : `data-add="${esc(vs[0].key)}"`;
+          return `<td><button ${act} class="${n ? 'in' : ''}" aria-label="${esc(short(p))} ${esc(c)} ${money(price)}">${price}${sizes && vs.length === 1 ? `<small>${esc(vs[0].variation.slice(-1))}</small>` : ''}${n ? `<span class="n">${n}</span>` : ''}</button></td>`;
+        }).join('')}</tr>`;
+      }).join('')}</tbody></table>`;
+      }).join('');
+    }).join('') || `<p class="muted">找不到符合的品項。</p>`;
+  }
+
+  function gridHtml(products, short) {
+    const photo = p => p.variants[0].image && p.variants.every(v => v.price === 0); // shop's menu pictures
+    return `
+        <div class="grid">${products.map(p => {
           if (photo(p)) return `<figure class="photo"><img src="${esc(abs(p.variants[0].image.full))}" data-full="${esc(abs(p.variants[0].image.full))}" alt="${esc(p.product)}" loading="lazy"><figcaption>${esc(p.product)} · 點開看大圖</figcaption></figure>`;
           const n = p.variants.reduce((s, v) => s + (cart.get(v.key)?.qty || 0), 0);
-          const name = p.product.replace(/^\[([^\]]+)\]\s*/, (m, t) => (title.includes(t) ? '' : m)); // "[帕瑪森]德式香腸" under 帕瑪森系列
+          const name = short(p);
           const img = p.variants[0].image ? `<img class="thumb" src="${esc(abs(p.variants[0].image.thumb))}" data-full="${esc(abs(p.variants[0].image.full))}" alt="${esc(p.product)}" loading="lazy">` : '';
           const vs = p.variants.filter(v => !(v.image && v.price === 0));
           if (vs.length === 1 && !vs[0].variation) {
             const v = vs[0], q = cart.get(v.key)?.qty;
-            return `<button class="item${q ? ' in' : ''}" data-add="${esc(v.key)}">${img}<span class="name">${esc(name)}</span><span class="price">${money(v.price)}</span><span class="plus">${q || '+'}</span></button>`;
+            return `<button class="item${q ? ' in' : ''}" data-add="${esc(v.key)}">${img}<span class="name">${esc(name)}</span><span class="price">${v.price}</span><span class="plus">${q || '+'}</span></button>`;
           }
           return `<div class="item multi${n ? ' in' : ''}">${img}<span class="name">${esc(name)}</span><div class="variants">${vs.map(v => {
             const q = cart.get(v.key)?.qty;
-            return `<button data-add="${esc(v.key)}" class="${q ? 'in' : ''}">${v.variation ? esc(v.variation) + ' ' : ''}<b>${money(v.price)}</b>${q ? `<span class="n">${q}</span>` : ''}</button>`;
+            return `<button data-add="${esc(v.key)}" class="${q ? 'in' : ''}">${v.variation ? esc(v.variation) + ' ' : ''}<b>${v.price}</b>${q ? `<span class="n">${q}</span>` : ''}</button>`;
           }).join('')}</div></div>`;
         }).join('')}</div>`;
-    }).join('') || `<p class="muted">找不到符合的品項。</p>`;
   }
 
   $app.innerHTML = `
@@ -292,11 +313,12 @@ async function renderOrder(orderId) {
     <div id="againbox" ${again().length ? '' : 'hidden'}><div class="row"><h2 class="grow">再買一次</h2><button id="clearagain" class="link">全部清除</button></div><div class="variants" id="again">${againHtml()}</div></div>
     <h2>菜單</h2>
     <input id="q" placeholder="搜尋品項…" style="width:100%">
-    <div class="chips" id="chips"><button data-cat="" class="on">全部</button>${groups.map(g => `<button data-cat="${esc(g.category)}">${esc(splitCategory(g.category).title)}</button>`).join('')}</div>
+    <div class="chips" id="chips">${groups.map((g, gi) => `<button data-cat="${gi}">${esc(splitCategory(g.category).title)}</button>`).join('')}</div>
     <div id="menu">${menuHtml()}</div>
     </div>
     <div class="cartbar" id="cartbar" hidden><div class="bar"><span class="grow" id="cartsum"></span><button class="primary" id="opencart">查看並送出</button></div></div>`;
 
+  $app.style.setProperty('--stick', `${57 + $app.querySelector('#chips').offsetHeight}px`);
   const $menu = $app.querySelector('#menu'), $mine = $app.querySelector('#mine'), $bar = $app.querySelector('#cartbar');
   const refreshBar = () => { $bar.hidden = !open || !cart.size; $app.querySelector('#cartsum').textContent = `${cartQty()} 份 · ${money(cartTotal())}`; };
   const refreshMenu = () => { $menu.innerHTML = menuHtml(); refreshBar(); };
@@ -363,12 +385,23 @@ async function renderOrder(orderId) {
   refreshBar();
 
   $app.querySelector('#q').oninput = e => { filter = e.target.value; refreshMenu(); };
-  $app.querySelector('#chips').onclick = e => {
+  // Chips jump to a category (no filtering) and follow the scroll to show where you are.
+  const $chips = $app.querySelector('#chips');
+  const onChip = b => { if (b && !b.classList.contains('on')) { $chips.querySelectorAll('.on').forEach(x => x.classList.remove('on')); b.classList.add('on'); $chips.scrollTo({ left: b.offsetLeft - ($chips.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); } };
+  $chips.onclick = e => {
     const b = e.target.closest('[data-cat]'); if (!b) return;
-    cat = b.dataset.cat;
-    $app.querySelectorAll('#chips button').forEach(x => x.classList.toggle('on', x === b));
-    refreshMenu();
+    const h = $app.querySelector(`#cat-${b.dataset.cat}`);
+    if (!h) return toast('搜尋結果沒有這一類');
+    h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    onChip(b);
   };
+  const spy = () => {
+    if (!$chips.isConnected) return removeEventListener('scroll', spy);
+    const line = parseFloat(getComputedStyle($app).getPropertyValue('--stick')) + 24;
+    const cur = [...$app.querySelectorAll('#menu .cat')].filter(h => h.getBoundingClientRect().top <= line).pop();
+    if (cur) onChip($chips.querySelector(`[data-cat="${cur.id.slice(4)}"]`));
+  };
+  addEventListener('scroll', spy, { passive: true });
   $menu.onclick = e => {
     if (e.target.dataset.full) {
       const box = document.createElement('div');
@@ -377,9 +410,19 @@ async function renderOrder(orderId) {
       box.onclick = () => box.remove();
       return document.body.append(box);
     }
-    const k = e.target.closest('[data-add]')?.dataset.add; if (!k) return;
-    const c = cart.get(k) || { qty: 0, note: '' };
-    c.qty = Math.min(99, c.qty + 1); cart.set(k, c); saveCart(); refreshMenu();
+    const add = k => { const c = cart.get(k) || { qty: 0, note: '' }; c.qty = Math.min(99, c.qty + 1); cart.set(k, c); saveCart(); refreshMenu(); };
+    const pick = e.target.closest('[data-pick]')?.dataset.pick;
+    if (pick) {
+      const vs = pick.split(',').map(k => byKey.get(k));
+      const el = sheet(`<p class="big">${esc(vs[0].product)} ${esc(vs[0].variation.slice(0, -1))}</p><p class="muted">要冰的還是熱的？</p>
+        <div class="temps">${vs.map(v => `<button data-k="${esc(v.key)}" class="${v.variation.endsWith('冰') ? 'ice' : 'hot'}">${v.variation.endsWith('冰') ? '🧊 冰' : '♨️ 熱'}<small>${v.price}</small></button>`).join('')}</div>`);
+      el.addEventListener('click', ev => {
+        const k = ev.target.closest('[data-k]')?.dataset.k; if (!k) return;
+        el.remove(); add(k); toast(`已加入：${label(byKey.get(k))}`);
+      });
+      return;
+    }
+    const k = e.target.closest('[data-add]')?.dataset.add; if (k) add(k);
   };
 
   $mine.onclick = async e => {

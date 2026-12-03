@@ -1,7 +1,7 @@
 // Run: node test.mjs
 import assert from 'node:assert/strict';
 import { weekRange, summarize, formatSettlement, chunk } from './worker/settle.js';
-import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, orderDate, splitCategory, shopOrderText, shopOrderLines } from './lib.js';
+import { flattenMenu, groupMenu, buildAddItemBody, myLines, nextWeekDays, toExpireDate, fmtTime, addHistory, matchHistory, orderDate, splitCategory, menuBlocks, sizeTemp, shopOrderText, shopOrderLines } from './lib.js';
 
 // Shape recorded from dinbendon /order/{id}/get-add-item
 const data = {
@@ -76,6 +76,17 @@ assert.ok(parts.length > 1 && parts.every(p => p.length <= 1900));
 assert.deepEqual(splitCategory('套餐系列，皆附中杯紅茶（冰 / 熱）'), { title: '套餐系列', note: '皆附中杯紅茶（冰 / 熱）' });
 assert.deepEqual(splitCategory('超值組合（任一單點品項即可加價升級套餐）'), { title: '超值組合', note: '任一單點品項即可加價升級套餐' });
 assert.deepEqual(splitCategory('冬季限定'), { title: '冬季限定', note: '' });
+
+const pv = (...names) => ({ variants: names.map(variation => ({ variation })) });
+const mb = menuBlocks([pv('漢堡', '脆皮'), pv(''), pv('吐司', '漢堡', '脆皮'), pv('紅醬', '白醬'), pv('')]);
+assert.deepEqual(mb.map(b => [b.type, b.products.length, b.cols]), [
+  ['table', 2, ['吐司', '漢堡', '脆皮']], ['grid', 1, undefined], ['table', 1, ['紅醬', '白醬']], ['grid', 1, undefined]]);
+assert.deepEqual(menuBlocks([pv('a', 'b', 'c', 'd', 'e', 'f'), pv('a', 'g')]).length, 2); // would exceed 6 columns
+
+assert.deepEqual(sizeTemp(['XL冰', 'XL熱', 'L冰', 'L熱', 'M冰']), ['XL', 'L', 'M']);
+assert.deepEqual(sizeTemp(['12oz冰', '12oz熱']), ['12oz']);
+assert.equal(sizeTemp(['XL冰', 'L冰']), null); // nothing to choose
+assert.equal(sizeTemp(['吐司', '漢堡']), null);
 
 // 再買一次
 let hist = addHistory([], rows, new Map([['2:22', { qty: 2, note: '不要醬' }]]));
